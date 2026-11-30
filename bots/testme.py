@@ -7641,6 +7641,13 @@ def _make_secret_image(text: str) -> io.BytesIO:
            label, font=cf, fill=TEXT_COLOR + (255,))
 
     shown = _ar(text)
+    if shown != text:  # بدون raqm: الخط ما فيه أشكال الحروف المنفصلة
+        import unicodedata
+        shown = "".join(
+            unicodedata.normalize("NFKC", c)
+            if unicodedata.decomposition(c).startswith("<isolated>") else c
+            for c in shown
+        )
     x0, y0, x1, y1 = MAIN_BOX
     size = 72
     while True:
