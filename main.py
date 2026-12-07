@@ -12,7 +12,94 @@ from discord import app_commands
 from discord.ext import commands
 from motor.motor_asyncio import AsyncIOMotorClient
 
-from preview import render_preview
+# ملف preview.py غير موجود في المستودع؛ نوفر بديلًا داخليًا حتى لا يتوقف البوت عند الاستيراد.
+try:
+    from preview import render_preview
+except ModuleNotFoundError as exc:
+    if exc.name != "preview":
+        raise
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    def render_preview(role_name, role_color, member_name, avatar_bytes=None, icon_bytes=None):
+        """ينشئ صورة معاينة للرول ويرجعها بصيغة PNG."""
+        width, height = 900, 260
+        background = (30, 29, 43)
+        panel = (43, 41, 64)
+        muted = (174, 170, 204)
+        accent = tuple((role_color >> shift) & 255 for shift in (16, 8, 0))
+        if accent == (0, 0, 0):
+            accent = (163, 161, 209)
+
+        image = Image.new("RGB", (width, height), background)
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((18, 18, width - 18, height - 18), radius=28, fill=panel)
+        draw.rounded_rectangle((18, 18, 30, height - 18), radius=6, fill=accent)
+
+        font_paths = (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        )
+
+        def load_font(size):
+            for path in font_paths:
+                try:
+                    return ImageFont.truetype(path, size)
+                except OSError:
+                    continue
+            return ImageFont.load_default()
+
+        title_font = load_font(34)
+        body_font = load_font(23)
+        small_font = load_font(17)
+
+        def shaped(text):
+            text = str(text or "")
+            try:
+                import arabic_reshaper
+                from bidi.algorithm import get_display
+                return get_display(arabic_reshaper.reshape(text))
+            except Exception:
+                return text
+
+        def paste_circle(raw, box):
+            if not raw:
+                return
+            try:
+                import io
+                source = Image.open(io.BytesIO(raw)).convert("RGBA")
+                size = (box[2] - box[0], box[3] - box[1])
+                source.thumbnail(size, Image.Resampling.LANCZOS)
+                layer = Image.new("RGBA", size, (0, 0, 0, 0))
+                x = (size[0] - source.width) // 2
+                y = (size[1] - source.height) // 2
+                layer.alpha_composite(source, (x, y))
+                mask = Image.new("L", size, 0)
+                ImageDraw.Draw(mask).ellipse((0, 0, size[0] - 1, size[1] - 1), fill=255)
+                image.paste(layer, (box[0], box[1]), mask)
+            except Exception:
+                pass
+
+        draw.ellipse((66, 70, 190, 194), fill=(59, 56, 82))
+        paste_circle(avatar_bytes, (68, 72, 188, 192))
+
+        if icon_bytes:
+            draw.rounded_rectangle((220, 76, 286, 142), radius=16, fill=(59, 56, 82))
+            try:
+                icon = Image.open(io.BytesIO(icon_bytes)).convert("RGBA")
+                icon.thumbnail((52, 52), Image.Resampling.LANCZOS)
+                image.paste(icon, (227, 83), icon)
+            except Exception:
+                pass
+
+        draw.text((316, 72), shaped(role_name), font=title_font, fill=(248, 247, 255))
+        draw.text((316, 126), shaped(member_name), font=body_font, fill=muted)
+        draw.rounded_rectangle((316, 178, 520, 218), radius=12, fill=accent)
+        draw.text((334, 187), f"#{role_color:06X}", font=small_font, fill=(255, 255, 255))
+        output = io.BytesIO()
+        image.save(output, format="PNG", optimize=True)
+        return output.getvalue()
 
 
 # ══════════════════════════════════════════════
