@@ -2129,8 +2129,18 @@ TK_START_NUMBER = 652
 TK_PANEL_COMMAND = "بانل التكت"
 
 # مسارات الصور
-TK_PANEL_IMAGE = "images/ticket_panel.png"
-TK_INSIDE_IMAGE = "images/ticket_inside.png"
+TK_PANEL_IMAGE = "ticket_panel.png"
+TK_INSIDE_IMAGE = "ticket_inside.png"
+
+
+def tk_find_image(name) :
+    # يدور على الصورة في مجلد المشروع ثم images ثم data ثم bots
+    for folder in ("", "images", "data", "bots") :
+        path = os.path.join(folder, name) if folder else name
+        if os.path.exists(path) :
+            return path
+    return None
+
 
 # ملف حفظ البيانات
 TK_DATA_FILE = "data/tickets.json"
@@ -2140,15 +2150,14 @@ TK_STREAM_NAME = "Tickets"
 TK_STREAM_URL = "https://www.twitch.tv/discord"
 
 # لون البطاقات
-TK_ACCENT = 0x7B5CFF
+TK_ACCENT = None
 # ===================================================
 
 TK_TYPES = {
     "events" : {
         "label" : "فعاليات السيرفر",
-        "emoji" : "🎉",
         "desc" : "للاقتراحات والأسئلة المتعلقة بفعاليات السيرفر",
-        "style" : discord.ButtonStyle.primary,
+        "style" : discord.ButtonStyle.secondary,
         "hidden" : False,
         "fields" : [
             ("اقتراحك أو سؤالك عن الفعاليات", "اكتب هنا", True),
@@ -2156,9 +2165,8 @@ TK_TYPES = {
     },
     "admin_report" : {
         "label" : "شكوى على إداري",
-        "emoji" : "🛡️",
         "desc" : "تقديم شكوى على أحد الإداريين ، وتكون سرية ولا يطلع عليها إلا صاحب السيرفر",
-        "style" : discord.ButtonStyle.danger,
+        "style" : discord.ButtonStyle.secondary,
         "hidden" : True,
         "fields" : [
             ("اسم الإداري", "اكتب اسم الإداري أو منشنه", False),
@@ -2167,9 +2175,8 @@ TK_TYPES = {
     },
     "member_report" : {
         "label" : "شكوى على عضو",
-        "emoji" : "⚠️",
         "desc" : "تقديم شكوى على أحد الأعضاء مع ذكر التفاصيل",
-        "style" : discord.ButtonStyle.danger,
+        "style" : discord.ButtonStyle.secondary,
         "hidden" : False,
         "fields" : [
             ("اسم العضو", "اكتب اسم العضو أو منشنه", False),
@@ -2178,9 +2185,8 @@ TK_TYPES = {
     },
     "role_buy" : {
         "label" : "شراء رول خاص",
-        "emoji" : "💎",
         "desc" : "لطلب شراء رول خاص بك داخل السيرفر",
-        "style" : discord.ButtonStyle.success,
+        "style" : discord.ButtonStyle.secondary,
         "hidden" : False,
         "fields" : [
             ("اسم الرول المطلوب", "اكتب اسم الرول اللي تبيه", False),
@@ -2189,7 +2195,6 @@ TK_TYPES = {
     },
     "inquiry" : {
         "label" : "استفسار",
-        "emoji" : "❓",
         "desc" : "لأي سؤال أو استفسار عن السيرفر",
         "style" : discord.ButtonStyle.secondary,
         "hidden" : False,
@@ -2329,21 +2334,21 @@ class TKPanelView(discord.ui.LayoutView) :
 
         container = discord.ui.Container(accent_colour = TK_ACCENT)
 
-        if os.path.exists(TK_PANEL_IMAGE) :
+        if tk_find_image(TK_PANEL_IMAGE) :
             container.add_item(
                 discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://ticket_panel.png"))
             )
             container.add_item(discord.ui.Separator())
 
-        container.add_item(
-            discord.ui.TextDisplay("## نظام التذاكر\nاختر القسم المناسب من الأسفل وسيتم فتح تذكرتك مباشرة")
-        )
-        container.add_item(discord.ui.Separator())
+        if not tk_find_image(TK_PANEL_IMAGE) :
+            container.add_item(
+                discord.ui.TextDisplay("## نظام التذاكر\nاختر القسم المناسب من الأسفل وسيتم فتح تذكرتك مباشرة")
+            )
+            container.add_item(discord.ui.Separator())
 
         for key, info in TK_TYPES.items() :
             button = discord.ui.Button(
                 label = "فتح",
-                emoji = info["emoji"],
                 style = info["style"],
                 custom_id = f"tk:open:{key}",
             )
@@ -2367,7 +2372,7 @@ class TKTicketView(discord.ui.LayoutView) :
 
         container = discord.ui.Container(accent_colour = TK_ACCENT)
 
-        if os.path.exists(TK_INSIDE_IMAGE) :
+        if tk_find_image(TK_INSIDE_IMAGE) :
             container.add_item(
                 discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://ticket_inside.png"))
             )
@@ -2379,8 +2384,7 @@ class TKTicketView(discord.ui.LayoutView) :
 
         remind_button = discord.ui.Button(
             label = "تذكير صاحب التذكرة",
-            emoji = "🔔",
-            style = discord.ButtonStyle.primary,
+            style = discord.ButtonStyle.secondary,
             custom_id = "tk:remind",
             disabled = reminded,
         )
@@ -2388,8 +2392,7 @@ class TKTicketView(discord.ui.LayoutView) :
 
         add_button = discord.ui.Button(
             label = "إضافة عضو للتذكرة",
-            emoji = "➕",
-            style = discord.ButtonStyle.success,
+            style = discord.ButtonStyle.secondary,
             custom_id = "tk:add",
         )
         add_button.callback = self.on_add
@@ -2557,7 +2560,7 @@ async def tk_create_ticket(interaction, type_key, answers) :
     # نص التذكرة
     lines = [
         f"## تذكرة رقم {number}",
-        f"**القسم** : {info['emoji']} {info['label']}",
+        f"**القسم** : {info['label']}",
         f"**صاحب التذكرة** : {opener.mention}",
         "",
     ]
@@ -2575,8 +2578,8 @@ async def tk_create_ticket(interaction, type_key, answers) :
     tk_save()
 
     files = []
-    if os.path.exists(TK_INSIDE_IMAGE) :
-        files.append(discord.File(TK_INSIDE_IMAGE, filename = "ticket_inside.png"))
+    if tk_find_image(TK_INSIDE_IMAGE) :
+        files.append(discord.File(tk_find_image(TK_INSIDE_IMAGE), filename = "ticket_inside.png"))
 
     await channel.send(
         view = TKTicketView(header = header),
@@ -2598,7 +2601,7 @@ async def tk_send_log(guild, number, info, opener, channel, answers) :
         title = f"تم فتح تذكرة جديدة رقم {number}",
         color = TK_ACCENT,
     )
-    embed.add_field(name = "القسم", value = f"{info['emoji']} {info['label']}", inline = True)
+    embed.add_field(name = "القسم", value = info['label'], inline = True)
     embed.add_field(name = "صاحب التذكرة", value = f"{opener.mention} ( {opener.id} )", inline = True)
     embed.add_field(name = "الروم", value = channel.mention, inline = True)
     for label, value in answers :
@@ -2649,8 +2652,8 @@ async def tk_send_panel(force) :
         pass
 
     files = []
-    if os.path.exists(TK_PANEL_IMAGE) :
-        files.append(discord.File(TK_PANEL_IMAGE, filename = "ticket_panel.png"))
+    if tk_find_image(TK_PANEL_IMAGE) :
+        files.append(discord.File(tk_find_image(TK_PANEL_IMAGE), filename = "ticket_panel.png"))
 
     try :
         message = await channel.send(view = TKPanelView(), files = files)
