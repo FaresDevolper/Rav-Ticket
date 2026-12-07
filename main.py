@@ -18,8 +18,8 @@ from preview import render_preview
 # ══════════════════════════════════════════════
 #  الإعدادات (من Environment Variables أو ملف داخل الخادم)
 # ══════════════════════════════════════════════
-TOKEN = (os.getenv("TOKEN")).strip()
-MONGO_URI = (os.getenv("MONGO_URI")).strip()
+TOKEN = (os.getenv("TOKEN") or "").strip()
+MONGO_URI = (os.getenv("MONGO_URI") or "").strip()
 if not TOKEN:
     TOKEN = ""  # ضع التوكن الجديد هنا بين علامتي التنصيص (داخل Wispbyte فقط وليس في GitHub)
 if not MONGO_URI:
@@ -955,6 +955,8 @@ class OrderView(Screen):
         self.panel.selected_id = ordered[0].id
         payload = await self.panel.render(member, note=note)
         await interaction.edit_original_response(**payload)
+
+
 class PanelView(Screen):
     def __init__(self, guild: discord.Guild, owner_id: int, roles: list):
         super().__init__(timeout=300)
@@ -2168,9 +2170,54 @@ async def rating_on_message(message: discord.Message):
 
 
 # ══════════════════════════════════════════════
+#  أمر استلام : الأدمن يستلم التكت والبوت يعلن ذلك ويمنشنه
+# ══════════════════════════════════════════════
+# الكلمات تُكتب بصيغة موحدة (بدون همزات) لأن الرسالة تُوحَّد بـ normalize_ar قبل المقارنة
+CLAIM_TICKET_WORDS = {"استلام", "استلم", "استلام التكت", "استلم التكت"}
+
+
+def match_command(content: str, words: set) -> bool:
+    """يوحّد الحروف ويشيل المسافات الزايدة ثم يقارن مع الكلمات"""
+    text = " ".join(normalize_ar(content.strip()).split())
+    return text in words
+
+
+async def handle_claim_ticket(message: discord.Message):
+    channel, author = message.channel, message.author
+    if not is_ticket_channel(channel):
+        return
+    if not (is_ticket_admin(author) or is_rating_admin(author)):
+        return
+    print(f"استلام تكت #{getattr(channel, 'name', '?')} ({channel.id}) بواسطة {author} ({author.id})")
+    await channel.send(
+        f"تم استلام التكت من قبل الاداري {author.mention}",
+        allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[author]))
+    try:
+        await message.delete()
+    except discord.HTTPException:
+        pass
+
+
+@bot.listen("on_message")
+async def claim_ticket_on_message(message: discord.Message):
+    if message.author.bot or not message.guild:
+        return
+    if not match_command(message.content, CLAIM_TICKET_WORDS):
+        return
+    try:
+        await handle_claim_ticket(message)
+    except Exception:
+        traceback.print_exc()
+
+
+# ══════════════════════════════════════════════
 #  أمر إنهاء : يقفل التكت ويحذف الروم
 # ══════════════════════════════════════════════
-END_TICKET_WORDS = {"إنهاء", "انهاء", "أنهاء", "إنهاء التكت", "انهاء التكت", "أنهاء التكت"}
+# الكلمات بصيغة موحدة (بدون همزات) : إنهاء / أنهاء / انهاء كلها تتحول إلى "انهاء"
+END_TICKET_WORDS = {
+    "انهاء", "انها", "انهي",
+    "انهاء التكت", "انها التكت", "انهي التكت",
+}
 END_TICKET_DELAY = 5   # ثواني الانتظار بين القفل والحذف
 _ending_tickets: set[int] = set()
 
@@ -2235,7 +2282,7 @@ async def handle_end_ticket(message: discord.Message):
 async def end_ticket_on_message(message: discord.Message):
     if message.author.bot or not message.guild:
         return
-    if message.content.strip() not in END_TICKET_WORDS:
+    if not match_command(message.content, END_TICKET_WORDS):
         return
     try:
         await handle_end_ticket(message)
