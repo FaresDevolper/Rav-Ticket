@@ -3,3 +3,5 @@ yt-dlp
 Pillow>=10.1
 arabic-reshaper
 python-bidi
+motor
+pymongo
