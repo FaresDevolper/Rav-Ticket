@@ -2106,6 +2106,650 @@ bot.on_message = _ma_on_message
 # ============================================================ نهاية إضافة كشف المكلبة
 
 
+# ============================================================ إضافة: نظام التكتات ( تذاكر )
+# يشتغل داخل نفس البوت ، ويربط نفسه من الخارج بدون تعديل أي سطر من كودك الأصلي
+# يحتاج صلاحيات للبوت : Manage Channels + Manage Roles + View Channels + Send Messages
+# الصور : حطها في مجلد images جنب main.py بهذي الأسماء
+#   images/ticket_panel.png  ( الصورة اللي فيها Tickets واختيار نوع التكت )
+#   images/ticket_inside.png ( الصورة اللي تنرسل داخل التكت )
+
+# ================= إعدادات التكتات =================
+TK_PANEL_CHANNEL_ID = 1465041190163578972     # الروم اللي ينرسل فيه البانل
+TK_CATEGORY_ID = 1465040666282168470          # الكاتيجوري اللي تنفتح فيه التكتات
+TK_ADMIN_ROLE_ID = 1465057908554334220        # رول الأدمن تكت
+TK_LOG_CHANNEL_ID = 1550546365338099803       # روم اللوق
+
+# اتركه 0 وسيتم أخذ صاحب البوت تلقائيا ، أو حط الاي دي حقك
+TK_OWNER_ID = 0
+
+# رقم أول تذكرة
+TK_START_NUMBER = 652
+
+# أمر إعادة إرسال البانل ( لصاحب البوت فقط )
+TK_PANEL_COMMAND = "بانل التكت"
+
+# مسارات الصور
+TK_PANEL_IMAGE = "images/ticket_panel.png"
+TK_INSIDE_IMAGE = "images/ticket_inside.png"
+
+# ملف حفظ البيانات
+TK_DATA_FILE = "data/tickets.json"
+
+# الستريمينج البنفسجي ( يطبق على البوت كله )
+TK_STREAM_NAME = "Tickets"
+TK_STREAM_URL = "https://www.twitch.tv/discord"
+
+# لون البطاقات
+TK_ACCENT = 0x7B5CFF
+# ===================================================
+
+TK_TYPES = {
+    "events" : {
+        "label" : "فعاليات السيرفر",
+        "emoji" : "🎉",
+        "desc" : "للاقتراحات والأسئلة المتعلقة بفعاليات السيرفر",
+        "style" : discord.ButtonStyle.primary,
+        "hidden" : False,
+        "fields" : [
+            ("اقتراحك أو سؤالك عن الفعاليات", "اكتب هنا", True),
+        ],
+    },
+    "admin_report" : {
+        "label" : "شكوى على إداري",
+        "emoji" : "🛡️",
+        "desc" : "تقديم شكوى على أحد الإداريين ، وتكون سرية ولا يطلع عليها إلا صاحب السيرفر",
+        "style" : discord.ButtonStyle.danger,
+        "hidden" : True,
+        "fields" : [
+            ("اسم الإداري", "اكتب اسم الإداري أو منشنه", False),
+            ("تفاصيل الشكوى", "اشرح الشكوى بالتفصيل", True),
+        ],
+    },
+    "member_report" : {
+        "label" : "شكوى على عضو",
+        "emoji" : "⚠️",
+        "desc" : "تقديم شكوى على أحد الأعضاء مع ذكر التفاصيل",
+        "style" : discord.ButtonStyle.danger,
+        "hidden" : False,
+        "fields" : [
+            ("اسم العضو", "اكتب اسم العضو أو منشنه", False),
+            ("تفاصيل الشكوى", "اشرح الشكوى بالتفصيل", True),
+        ],
+    },
+    "role_buy" : {
+        "label" : "شراء رول خاص",
+        "emoji" : "💎",
+        "desc" : "لطلب شراء رول خاص بك داخل السيرفر",
+        "style" : discord.ButtonStyle.success,
+        "hidden" : False,
+        "fields" : [
+            ("اسم الرول المطلوب", "اكتب اسم الرول اللي تبيه", False),
+            ("تفاصيل الطلب", "اكتب أي تفاصيل إضافية", True),
+        ],
+    },
+    "inquiry" : {
+        "label" : "استفسار",
+        "emoji" : "❓",
+        "desc" : "لأي سؤال أو استفسار عن السيرفر",
+        "style" : discord.ButtonStyle.secondary,
+        "hidden" : False,
+        "fields" : [
+            ("استفسارك", "اكتب استفسارك هنا", True),
+        ],
+    },
+}
+
+TK = {
+    "data" : {"next_number" : TK_START_NUMBER, "tickets" : {}, "panel_message" : None},
+    "lock" : asyncio.Lock(),
+    "owner" : TK_OWNER_ID or None,
+    "started" : False,
+}
+
+
+# ---------- حفظ وتحميل ----------
+def tk_load() :
+    folder = os.path.dirname(TK_DATA_FILE)
+    if folder :
+        os.makedirs(folder, exist_ok = True)
+    if os.path.exists(TK_DATA_FILE) :
+        try :
+            with open(TK_DATA_FILE, "r", encoding = "utf-8") as file :
+                TK["data"].update(json.load(file))
+        except Exception as error :
+            log.warning("[Tickets] فشل قراءة ملف البيانات : %r", error)
+
+
+def tk_save() :
+    try :
+        temp_path = TK_DATA_FILE + ".tmp"
+        with open(temp_path, "w", encoding = "utf-8") as file :
+            json.dump(TK["data"], file, ensure_ascii = False, indent = 2)
+        os.replace(temp_path, TK_DATA_FILE)
+    except Exception as error :
+        log.warning("[Tickets] فشل حفظ ملف البيانات : %r", error)
+
+
+tk_load()
+
+
+# ---------- أدوات ----------
+async def tk_owner_id() :
+    if TK["owner"] :
+        return TK["owner"]
+    info = await bot.application_info()
+    TK["owner"] = info.team.owner_id if info.team else info.owner.id
+    return TK["owner"]
+
+
+async def tk_is_staff(user) :
+    if user.id == await tk_owner_id() :
+        return True
+    return any(role.id == TK_ADMIN_ROLE_ID for role in getattr(user, "roles", []))
+
+
+def tk_header_from_message(message) :
+    found = []
+
+    def walk(obj) :
+        content = getattr(obj, "content", None)
+        if isinstance(content, str) :
+            found.append(content)
+        for attr in ("children", "components") :
+            for child in getattr(obj, attr, None) or [] :
+                walk(child)
+
+    if message is not None :
+        for component in message.components :
+            walk(component)
+    for text in found :
+        if text.startswith("## تذكرة") :
+            return text
+    return ""
+
+
+def tk_get_ticket(channel, message = None) :
+    ticket = TK["data"]["tickets"].get(str(channel.id))
+    if ticket :
+        return ticket
+    # لو انمسح ملف البيانات ( مثل إعادة نشر على Render ) نرجع البيانات من موضوع الروم
+    topic = getattr(channel, "topic", "") or ""
+    found = re.search(r"صاحب التذكرة : (\d+)", topic)
+    if not found :
+        return None
+    ticket = {
+        "owner" : int(found.group(1)),
+        "reminded" : False,
+        "header" : tk_header_from_message(message),
+    }
+    TK["data"]["tickets"][str(channel.id)] = ticket
+    tk_save()
+    return ticket
+
+
+# ---------- نافذة أسئلة التذكرة ----------
+class TKModal(discord.ui.Modal) :
+    def __init__(self, type_key) :
+        info = TK_TYPES[type_key]
+        super().__init__(title = info["label"])
+        self.type_key = type_key
+        self.field_inputs = []
+        for label, placeholder, is_long in info["fields"] :
+            text_input = discord.ui.TextInput(
+                label = label,
+                placeholder = placeholder,
+                style = discord.TextStyle.paragraph if is_long else discord.TextStyle.short,
+                required = True,
+                max_length = 1000 if is_long else 100,
+            )
+            self.add_item(text_input)
+            self.field_inputs.append(text_input)
+
+    async def on_submit(self, interaction : discord.Interaction) :
+        await interaction.response.defer(ephemeral = True, thinking = True)
+        answers = [(item.label, item.value) for item in self.field_inputs]
+        try :
+            channel = await tk_create_ticket(interaction, self.type_key, answers)
+        except Exception as error :
+            log.error("[Tickets] خطأ في إنشاء التذكرة : %r", error)
+            await interaction.followup.send("صار خطأ أثناء فتح التذكرة ، حاول مرة ثانية", ephemeral = True)
+            return
+        await interaction.followup.send(f"تم فتح تذكرتك : {channel.mention}", ephemeral = True)
+
+    async def on_error(self, interaction : discord.Interaction, error : Exception) :
+        log.error("[Tickets] خطأ في النافذة : %r", error)
+        if not interaction.response.is_done() :
+            await interaction.response.send_message("صار خطأ غير متوقع", ephemeral = True)
+
+
+# ---------- بانل اختيار القسم ( بطاقة Components V2 ) ----------
+class TKPanelView(discord.ui.LayoutView) :
+    def __init__(self) :
+        super().__init__(timeout = None)
+
+        container = discord.ui.Container(accent_colour = TK_ACCENT)
+
+        if os.path.exists(TK_PANEL_IMAGE) :
+            container.add_item(
+                discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://ticket_panel.png"))
+            )
+            container.add_item(discord.ui.Separator())
+
+        container.add_item(
+            discord.ui.TextDisplay("## نظام التذاكر\nاختر القسم المناسب من الأسفل وسيتم فتح تذكرتك مباشرة")
+        )
+        container.add_item(discord.ui.Separator())
+
+        for key, info in TK_TYPES.items() :
+            button = discord.ui.Button(
+                label = "فتح",
+                emoji = info["emoji"],
+                style = info["style"],
+                custom_id = f"tk:open:{key}",
+            )
+            button.callback = self.make_callback(key)
+            container.add_item(
+                discord.ui.Section(f"### {info['label']}\n{info['desc']}", accessory = button)
+            )
+
+        self.add_item(container)
+
+    def make_callback(self, key) :
+        async def callback(interaction : discord.Interaction) :
+            await interaction.response.send_modal(TKModal(key))
+        return callback
+
+
+# ---------- أزرار داخل التذكرة ----------
+class TKTicketView(discord.ui.LayoutView) :
+    def __init__(self, header = "", reminded = False) :
+        super().__init__(timeout = None)
+
+        container = discord.ui.Container(accent_colour = TK_ACCENT)
+
+        if os.path.exists(TK_INSIDE_IMAGE) :
+            container.add_item(
+                discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://ticket_inside.png"))
+            )
+            container.add_item(discord.ui.Separator())
+
+        if header :
+            container.add_item(discord.ui.TextDisplay(header))
+            container.add_item(discord.ui.Separator())
+
+        remind_button = discord.ui.Button(
+            label = "تذكير صاحب التذكرة",
+            emoji = "🔔",
+            style = discord.ButtonStyle.primary,
+            custom_id = "tk:remind",
+            disabled = reminded,
+        )
+        remind_button.callback = self.on_remind
+
+        add_button = discord.ui.Button(
+            label = "إضافة عضو للتذكرة",
+            emoji = "➕",
+            style = discord.ButtonStyle.success,
+            custom_id = "tk:add",
+        )
+        add_button.callback = self.on_add
+
+        row = discord.ui.ActionRow()
+        row.add_item(remind_button)
+        row.add_item(add_button)
+        container.add_item(row)
+
+        self.add_item(container)
+
+    async def on_remind(self, interaction : discord.Interaction) :
+        if not await tk_is_staff(interaction.user) :
+            await interaction.response.send_message("هذا الزر للإدارة فقط", ephemeral = True)
+            return
+
+        ticket = tk_get_ticket(interaction.channel, interaction.message)
+        if ticket is None :
+            await interaction.response.send_message("ما لقيت بيانات هذي التذكرة", ephemeral = True)
+            return
+
+        if ticket.get("reminded") :
+            await interaction.response.send_message("تم استخدام هذا الزر من قبل", ephemeral = True)
+            return
+
+        ticket["reminded"] = True
+        tk_save()
+
+        header = ticket.get("header") or tk_header_from_message(interaction.message)
+
+        # تعطيل الزر مباشرة
+        await interaction.response.edit_message(view = TKTicketView(header = header, reminded = True))
+
+        sent = True
+        try :
+            user = bot.get_user(ticket["owner"]) or await bot.fetch_user(ticket["owner"])
+            await user.send(
+                f"تم تنبيهك لتذكرتك المفتوحة : {interaction.channel.mention}\n"
+                f"في حال إهمالها سوف تقفل"
+            )
+        except (discord.Forbidden, discord.HTTPException, discord.NotFound) :
+            sent = False
+
+        if sent :
+            await interaction.followup.send("تم إرسال التذكير لصاحب التذكرة في الخاص", ephemeral = True)
+        else :
+            await interaction.followup.send("ما قدرت أرسل له في الخاص لأن الخاص مقفل عنده", ephemeral = True)
+
+    async def on_add(self, interaction : discord.Interaction) :
+        if not await tk_is_staff(interaction.user) :
+            await interaction.response.send_message("هذا الزر للإدارة فقط", ephemeral = True)
+            return
+
+        await interaction.response.send_message(
+            "منشن العضو اللي تبي تضيفه للتذكرة خلال 60 ثانية",
+            ephemeral = True,
+        )
+
+        def check(message : discord.Message) :
+            return message.author.id == interaction.user.id and message.channel.id == interaction.channel_id
+
+        try :
+            message = await bot.wait_for("message", check = check, timeout = 60)
+        except asyncio.TimeoutError :
+            await interaction.followup.send("انتهى الوقت ، اضغط الزر مرة ثانية", ephemeral = True)
+            return
+
+        member = None
+        if message.mentions :
+            member = message.mentions[0]
+        else :
+            raw = message.content.strip()
+            if raw.isdigit() :
+                try :
+                    member = await interaction.guild.fetch_member(int(raw))
+                except discord.HTTPException :
+                    member = None
+
+        if member is None :
+            await interaction.followup.send("ما لقيت عضو في رسالتك ، اضغط الزر وحاول مرة ثانية", ephemeral = True)
+            return
+
+        await interaction.channel.set_permissions(
+            member,
+            view_channel = True,
+            send_messages = True,
+            read_message_history = True,
+        )
+
+        try :
+            await message.delete()
+        except discord.HTTPException :
+            pass
+
+        await interaction.channel.send(
+            f"تمت إضافة {member.mention} إلى التذكرة بواسطة {interaction.user.mention}",
+            allowed_mentions = discord.AllowedMentions(users = [member]),
+        )
+        await interaction.followup.send("تمت إضافة العضو", ephemeral = True)
+
+
+# ---------- إنشاء التذكرة ----------
+async def tk_create_ticket(interaction, type_key, answers) :
+    info = TK_TYPES[type_key]
+    guild = interaction.guild
+    opener = interaction.user
+
+    category = guild.get_channel(TK_CATEGORY_ID)
+
+    async with TK["lock"] :
+        number = TK["data"]["next_number"]
+        TK["data"]["next_number"] = number + 1
+        tk_save()
+
+    me = guild.me or await guild.fetch_member(bot.user.id)
+
+    overwrites = {
+        guild.default_role : discord.PermissionOverwrite(view_channel = False),
+        me : discord.PermissionOverwrite(
+            view_channel = True,
+            send_messages = True,
+            read_message_history = True,
+            manage_channels = True,
+            manage_permissions = True,
+            embed_links = True,
+            attach_files = True,
+        ),
+        opener : discord.PermissionOverwrite(
+            view_channel = True,
+            send_messages = True,
+            read_message_history = True,
+            attach_files = True,
+            embed_links = True,
+        ),
+    }
+
+    staff_overwrite = discord.PermissionOverwrite(
+        view_channel = True,
+        send_messages = True,
+        read_message_history = True,
+        attach_files = True,
+        embed_links = True,
+    )
+
+    if info["hidden"] :
+        # تذكرة سرية : صاحب السيرفر فقط
+        owner_id = await tk_owner_id()
+        try :
+            owner_member = guild.get_member(owner_id) or await guild.fetch_member(owner_id)
+            overwrites[owner_member] = staff_overwrite
+        except discord.HTTPException :
+            pass
+    else :
+        admin_role = guild.get_role(TK_ADMIN_ROLE_ID)
+        if admin_role is not None :
+            overwrites[admin_role] = staff_overwrite
+
+    channel = await guild.create_text_channel(
+        name = f"ticket-{number}",
+        category = category,
+        overwrites = overwrites,
+        topic = f"تذكرة رقم {number} | {info['label']} | صاحب التذكرة : {opener.id}",
+    )
+
+    # نص التذكرة
+    lines = [
+        f"## تذكرة رقم {number}",
+        f"**القسم** : {info['emoji']} {info['label']}",
+        f"**صاحب التذكرة** : {opener.mention}",
+        "",
+    ]
+    for label, value in answers :
+        lines.append(f"**{label}** : {value}")
+    header = "\n".join(lines)
+
+    TK["data"]["tickets"][str(channel.id)] = {
+        "owner" : opener.id,
+        "number" : number,
+        "type" : type_key,
+        "reminded" : False,
+        "header" : header,
+    }
+    tk_save()
+
+    files = []
+    if os.path.exists(TK_INSIDE_IMAGE) :
+        files.append(discord.File(TK_INSIDE_IMAGE, filename = "ticket_inside.png"))
+
+    await channel.send(
+        view = TKTicketView(header = header),
+        files = files,
+        allowed_mentions = discord.AllowedMentions(users = [opener]),
+    )
+
+    await tk_send_log(guild, number, info, opener, channel, answers)
+    return channel
+
+
+# ---------- اللوق ----------
+async def tk_send_log(guild, number, info, opener, channel, answers) :
+    log_channel = guild.get_channel(TK_LOG_CHANNEL_ID)
+    if log_channel is None :
+        return
+
+    embed = discord.Embed(
+        title = f"تم فتح تذكرة جديدة رقم {number}",
+        color = TK_ACCENT,
+    )
+    embed.add_field(name = "القسم", value = f"{info['emoji']} {info['label']}", inline = True)
+    embed.add_field(name = "صاحب التذكرة", value = f"{opener.mention} ( {opener.id} )", inline = True)
+    embed.add_field(name = "الروم", value = channel.mention, inline = True)
+    for label, value in answers :
+        embed.add_field(name = label, value = value[:1000], inline = False)
+    embed.timestamp = discord.utils.utcnow()
+
+    try :
+        await log_channel.send(embed = embed, allowed_mentions = discord.AllowedMentions.none())
+    except discord.HTTPException :
+        pass
+
+
+# ---------- البانل ----------
+async def tk_send_panel(force) :
+    try :
+        channel = bot.get_channel(TK_PANEL_CHANNEL_ID) or await bot.fetch_channel(TK_PANEL_CHANNEL_ID)
+    except discord.HTTPException :
+        log.error("[Tickets] ما لقيت روم البانل ، تأكد من الاي دي")
+        return None
+
+    old_id = TK["data"].get("panel_message")
+    if old_id :
+        try :
+            old = await channel.fetch_message(old_id)
+        except discord.HTTPException :
+            old = None
+        if old is not None :
+            if not force :
+                return old
+            try :
+                await old.delete()
+            except discord.HTTPException :
+                pass
+
+    # لو انمسح ملف البيانات ندور على البانل في الروم عشان ما ينرسل مكرر
+    try :
+        async for found in channel.history(limit = 50) :
+            if found.author.id == bot.user.id and found.components :
+                if not force :
+                    TK["data"]["panel_message"] = found.id
+                    tk_save()
+                    return found
+                try :
+                    await found.delete()
+                except discord.HTTPException :
+                    pass
+    except discord.HTTPException :
+        pass
+
+    files = []
+    if os.path.exists(TK_PANEL_IMAGE) :
+        files.append(discord.File(TK_PANEL_IMAGE, filename = "ticket_panel.png"))
+
+    try :
+        message = await channel.send(view = TKPanelView(), files = files)
+    except discord.HTTPException as error :
+        log.error("[Tickets] فشل إرسال البانل : %r", error)
+        return None
+
+    TK["data"]["panel_message"] = message.id
+    tk_save()
+    return message
+
+
+# ---------- مزامنة العداد مع التكتات الموجودة ----------
+async def tk_sync_counter() :
+    category = bot.get_channel(TK_CATEGORY_ID)
+    if category is None :
+        return
+    highest = 0
+    for existing in category.channels :
+        found = re.fullmatch(r"ticket-(\d+)", existing.name)
+        if found :
+            highest = max(highest, int(found.group(1)))
+    if highest + 1 > TK["data"]["next_number"] :
+        TK["data"]["next_number"] = highest + 1
+        tk_save()
+
+
+async def tk_startup() :
+    try :
+        await tk_sync_counter()
+        await tk_send_panel(force = False)
+    except Exception as error :
+        log.warning("[Tickets] خطأ أثناء التشغيل : %r", error)
+
+
+# ---------- ربط النظام بالبوت ( من الخارج ، بدون تعديل كلاس TempVoiceBot ) ----------
+
+# 1) تسجيل الأزرار الدائمة ( تشتغل حتى بعد إعادة تشغيل البوت )
+_tk_prev_setup_hook = bot.setup_hook
+
+
+async def _tk_setup_hook() :
+    await _tk_prev_setup_hook()
+    bot.add_view(TKPanelView())
+    bot.add_view(TKTicketView())
+
+
+bot.setup_hook = _tk_setup_hook
+
+
+# 2) عند تشغيل البوت : مزامنة العداد وإرسال البانل لو ما كان موجود
+_tk_prev_on_ready = bot.on_ready
+
+
+async def _tk_on_ready() :
+    await _tk_prev_on_ready()
+    if not TK["started"] :
+        TK["started"] = True
+        asyncio.create_task(tk_startup())
+
+
+bot.on_ready = _tk_on_ready
+
+
+# 3) الستريمينج البنفسجي : أي تغيير حالة ( مثل يشاهد في قسم التشغيل ) يتحول إلى ستريمينج
+_tk_prev_change_presence = bot.change_presence
+
+
+async def _tk_change_presence(*, activity = None, status = None, **kwargs) :
+    await _tk_prev_change_presence(
+        activity = discord.Streaming(name = TK_STREAM_NAME, url = TK_STREAM_URL),
+        status = discord.Status.online,
+    )
+
+
+bot.change_presence = _tk_change_presence
+
+
+# 4) أمر إعادة إرسال البانل ( لصاحب البوت فقط )
+_tk_prev_on_message = bot.on_message
+
+
+async def _tk_on_message(message : discord.Message) :
+    if message.guild and not message.author.bot and message.content.strip() == TK_PANEL_COMMAND :
+        if message.author.id == await tk_owner_id() :
+            sent = await tk_send_panel(force = True)
+            text = "تم إرسال البانل" if sent else "فشل إرسال البانل ، شيك على اللوق"
+            try :
+                await message.reply(text, mention_author = False, delete_after = 10)
+            except discord.HTTPException :
+                pass
+            return
+    await _tk_prev_on_message(message)
+
+
+bot.on_message = _tk_on_message
+# ============================================================ نهاية إضافة نظام التكتات
+
+
 # ============================================================ التشغيل (كل البوتات)
 # كل بوت له توكن مستقل في Environment Variables بـ Render:
 #   TOKEN        = توكن بوت التمب فويس (الأصلي، ويقبل DISCORD_TOKEN أيضاً)
