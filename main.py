@@ -2405,7 +2405,7 @@ async def on_ready():
 async def main():
     discord.utils.setup_logging()
     if not TOKEN:
-        raise RuntimeError("TOKEN فارغ! ضع توكن البوت في main.py داخل Wispbyte قبل التشغيل.")
+        raise RuntimeError("TOKEN فارغ! ضع توكن البوت في main.py داخل render قبل التشغيل.")
     await start_web()
     delay = 900
     while True:
